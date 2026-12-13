@@ -78,7 +78,8 @@ public class TokenLeases {
             holder.lease = new Lease(grant, nanoClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(grant.ttlMs()));
             decision = holder.lease.decideLocally(nanoClock.getAsLong(), policy.limit());
             // Only null if the window ended in the meantime; then this request does not get a token either.
-            return decision != null ? decision : new RateLimitDecision(false, policy.limit(), grant.count(), 1);
+            return decision != null ? decision
+                    : new RateLimitDecision(false, policy.limit(), grant.count(), 1, DecisionSource.LEASE);
         } finally {
             holder.refill.unlock();
         }
@@ -127,12 +128,12 @@ public class TokenLeases {
                         return null;
                     }
                     long retryMs = Math.max(1, TimeUnit.NANOSECONDS.toMillis(expiresAtNanos - nowNanos));
-                    return new RateLimitDecision(false, limit, grant.count(), retryMs);
+                    return new RateLimitDecision(false, limit, grant.count(), retryMs, DecisionSource.LEASE);
                 }
             } while (!tokens.compareAndSet(left, left - 1));
             // Approximate: what Redis has not handed out yet plus this instance's unspent tokens. Leases held by
             // other instances are invisible here.
-            return new RateLimitDecision(true, limit, grant.count() - (left - 1), 0);
+            return new RateLimitDecision(true, limit, grant.count() - (left - 1), 0, DecisionSource.LEASE);
         }
     }
 }

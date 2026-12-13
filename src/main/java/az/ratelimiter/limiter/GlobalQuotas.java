@@ -73,7 +73,8 @@ public class GlobalQuotas {
         List<Long> result = regionally(() -> Scripts.withDeadline(deadlineMs, deadline ->
                 Scripts.fixedWindow(regional, spentKey(identity, policy), policy.window(), share, 1, deadline)));
         boolean allowed = result.get(0) == 1;
-        return new RateLimitDecision(allowed, share, result.get(1), allowed ? 0 : result.get(2));
+        return new RateLimitDecision(allowed, share, result.get(1), allowed ? 0 : result.get(2),
+                DecisionSource.REGIONAL_SHARE);
     }
 
     private RateLimitDecision dynamic(String identity, Policy policy) {
@@ -102,7 +103,7 @@ public class GlobalQuotas {
             lock.unlock();
         }
         // Other instances of the region spent every refill before this request got a token. Rare; try again soon.
-        return new RateLimitDecision(false, policy.limit(), policy.limit(), 1000);
+        return new RateLimitDecision(false, policy.limit(), policy.limit(), 1000, DecisionSource.REGIONAL_BUDGET);
     }
 
     /** @return the decision, or null when the region's budget is empty and the coordinator must be asked */
@@ -114,8 +115,9 @@ public class GlobalQuotas {
                         Long.toString(deadline)))));
         // The count is this region's view: what the other regions spent is only known to the coordinator.
         return switch (result.get(0).intValue()) {
-            case 1 -> new RateLimitDecision(true, policy.limit(), result.get(1), 0);
-            case 0 -> new RateLimitDecision(false, policy.limit(), result.get(1), result.get(2));
+            case 1 -> new RateLimitDecision(true, policy.limit(), result.get(1), 0, DecisionSource.REGIONAL_BUDGET);
+            case 0 -> new RateLimitDecision(false, policy.limit(), result.get(1), result.get(2),
+                    DecisionSource.REGIONAL_BUDGET);
             default -> null;
         };
     }
@@ -148,15 +150,15 @@ public class GlobalQuotas {
 
     // One {hash tag} for the three keys of a caller and policy: the scripts touch them together, and a Redis Cluster
     // only allows that within one slot.
-    static String budgetKey(String identity, Policy policy) {
+    public static String budgetKey(String identity, Policy policy) {
         return "rate_limit:{" + identity + ":" + policy.name() + "}:budget";
     }
 
-    static String spentKey(String identity, Policy policy) {
+    public static String spentKey(String identity, Policy policy) {
         return "rate_limit:{" + identity + ":" + policy.name() + "}:spent";
     }
 
-    static String exhaustedKey(String identity, Policy policy) {
+    public static String exhaustedKey(String identity, Policy policy) {
         return "rate_limit:{" + identity + ":" + policy.name() + "}:global_exhausted";
     }
 }

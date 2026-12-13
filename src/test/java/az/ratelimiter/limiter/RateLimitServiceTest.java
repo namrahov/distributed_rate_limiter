@@ -48,6 +48,8 @@ class RateLimitServiceTest {
         RateLimitDecision third = service.tryAcquire("user:1", PAYMENT);
         assertThat(third.allowed()).isFalse();
         assertThat(third.limit()).isEqualTo(2);
+        assertThat(third.source()).isEqualTo(DecisionSource.LOCAL_FALLBACK);
+        assertThat(third.rejectReason()).isEqualTo("FALLBACK_LIMIT");
     }
 
     @Test
