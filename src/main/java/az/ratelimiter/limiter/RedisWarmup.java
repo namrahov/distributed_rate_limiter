@@ -49,11 +49,15 @@ public class RedisWarmup implements SmartInitializingSingleton {
         String identity = "warmup:" + UUID.randomUUID();
         Policy fixed = policy(Algorithm.FIXED_WINDOW);
         Policy sliding = policy(Algorithm.SLIDING_WINDOW_LOG);
+        Policy counter = policy(Algorithm.SLIDING_WINDOW_COUNTER);
+        Policy bucket = policy(Algorithm.TOKEN_BUCKET);
         long start = System.nanoTime();
         try {
             for (int i = 0; i < ROUNDS; i++) {
                 redisLimiter.tryAcquire(identity, fixed);
                 redisLimiter.tryAcquire(identity, sliding);
+                redisLimiter.tryAcquire(identity, counter);
+                redisLimiter.tryAcquire(identity, bucket);
                 redisLimiter.acquireLease(identity, fixed);
             }
             globalQuotas.warmUp(identity, new Policy("warmup", "/", Algorithm.FIXED_WINDOW, 1_000_000,
@@ -67,7 +71,8 @@ public class RedisWarmup implements SmartInitializingSingleton {
         } finally {
             try {
                 redis.delete(List.of(RedisRateLimiter.key(identity, fixed),
-                        RedisRateLimiter.key(identity, sliding)));
+                        RedisRateLimiter.key(identity, sliding), RedisRateLimiter.key(identity, counter),
+                        RedisRateLimiter.key(identity, bucket)));
             } catch (DataAccessException ignored) {
                 // The keys expire within a second anyway.
             }
