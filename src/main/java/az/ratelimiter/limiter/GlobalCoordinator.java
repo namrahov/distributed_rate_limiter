@@ -80,7 +80,8 @@ public class GlobalCoordinator implements DisposableBean {
         List<Long> result = call(() -> Scripts.withDeadline(deadlineMs, deadline ->
                 Scripts.fixedWindow(redis, key(identity, policy), policy.window(), policy.limit(), 1, deadline)));
         boolean allowed = result.get(0) == 1;
-        return new RateLimitDecision(allowed, policy.limit(), result.get(1), allowed ? 0 : result.get(2));
+        return new RateLimitDecision(allowed, policy.limit(), result.get(1), allowed ? 0 : result.get(2),
+                DecisionSource.GLOBAL_COORDINATOR);
     }
 
     /**
@@ -103,6 +104,11 @@ public class GlobalCoordinator implements DisposableBean {
                     Scripts.fixedWindow(redis, key, Duration.ofSeconds(1), 1_000_000, 1, deadline));
         }
         redis.delete(key);
+    }
+
+    /** For metrics and inspection. */
+    public CircuitBreaker breaker() {
+        return breaker;
     }
 
     static String key(String identity, Policy policy) {

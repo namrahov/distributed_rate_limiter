@@ -62,7 +62,7 @@ public class ClientIdentityResolver {
         return "ip:" + request.getRemoteAddr();
     }
 
-    static String apiKeyId(String apiKey) {
+    public static String apiKeyId(String apiKey) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(apiKey.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash, 0, 8);

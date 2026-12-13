@@ -53,10 +53,19 @@ public class LocalRateLimiter {
         do {
             count = counter.get();
             if (count >= limit) {
-                return new RateLimitDecision(false, limit, count, untilNextWindow);
+                return new RateLimitDecision(false, limit, count, untilNextWindow, DecisionSource.LOCAL_FALLBACK);
             }
         } while (!counter.compareAndSet(count, count + 1));
-        return new RateLimitDecision(true, limit, count + 1, 0);
+        return new RateLimitDecision(true, limit, count + 1, 0, DecisionSource.LOCAL_FALLBACK);
+    }
+
+    /** This instance's fallback count for the caller in the current window, without counting anything. */
+    public long currentCount(String identity, Policy policy) {
+        long window = policy.window().toMillis();
+        long now = clock.millis();
+        Cache<String, AtomicLong> cache = counters.get(policy.name());
+        AtomicLong counter = cache == null ? null : cache.getIfPresent(identity + ":" + (now - now % window));
+        return counter == null ? 0 : counter.get();
     }
 
     private Cache<String, AtomicLong> cache(Policy policy) {

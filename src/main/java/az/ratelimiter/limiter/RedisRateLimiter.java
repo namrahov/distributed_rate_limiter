@@ -87,7 +87,7 @@ public class RedisRateLimiter {
      * {@code rate_limit:user:123:search:fixed_window}. Identity and endpoint, never the plan or the limit: a key with
      * the plan in it would hand out a fresh quota every time the plan changes.
      */
-    static String key(String identity, Policy policy) {
+    public static String key(String identity, Policy policy) {
         return "rate_limit:" + identity + ":" + policy.name() + ":" + policy.algorithm().keySuffix();
     }
 
@@ -95,7 +95,7 @@ public class RedisRateLimiter {
      * Sharded: {@code rate_limit:api_key:ab12:partner-export:fixed_window:shard:3}. No {@code {hash tag}} on purpose:
      * the shards must hash to different Redis Cluster slots, i.e. different nodes, or sharding spreads nothing.
      */
-    static String key(String identity, Policy policy, int shard) {
+    public static String key(String identity, Policy policy, int shard) {
         return policy.shards() == 1 ? key(identity, policy) : key(identity, policy) + ":shard:" + shard;
     }
 }
