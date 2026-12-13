@@ -55,6 +55,28 @@ rate-limiter:
       window: 60s
       on-redis-failure: LOCAL_LIMIT
       local-limit: 100
+    # Partner API, called with X-Api-Key. One partner can send tens of thousands of requests per second, all on one
+    # Redis key (hot key). Token leasing: each instance takes 20 tokens per Redis call and spends them locally, so
+    # Redis sees ~20x fewer calls; once the window is used up, instances reject locally without calling Redis.
+    # Tokens leased but not spent by the end of the window are lost: keep lease-size << limit / instances.
+    - name: partner-data
+      path: /api/partner/data
+      algorithm: FIXED_WINDOW
+      limit: 1000
+      window: 60s
+      lease-size: 20
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 1000
+    # Key sharding, for comparison: 4 counters of 25 each, which a Redis Cluster places on different nodes. Every
+    # request still costs a Redis call, and a request can be rejected by a full shard while others have room.
+    - name: partner-export
+      path: /api/partner/export
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
+      shards: 4
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 100
 
 management:
   endpoints:

@@ -27,6 +27,16 @@ public class DemoController {
         return Map.of("status", "accepted");
     }
 
+    @GetMapping("/partner/data")
+    public Map<String, Object> partnerData() {
+        return Map.of("items", List.of());
+    }
+
+    @GetMapping("/partner/export")
+    public Map<String, String> partnerExport() {
+        return Map.of("status", "queued");
+    }
+
     @GetMapping("/search")
     public Map<String, Object> search(@RequestParam(defaultValue = "") String q) {
         return Map.of("query", q, "results", List.of());
