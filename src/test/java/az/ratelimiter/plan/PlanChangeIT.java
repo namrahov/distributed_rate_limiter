@@ -78,6 +78,25 @@ class PlanChangeIT {
     }
 
     @Test
+    void downgradeOverTheNewLimitIsRejectedAndToldWhy() throws Exception {
+        subscriptions.changePlan(userId, "PRO");
+        await(() -> cache.peek(userId) != null && cache.peek(userId).version() == 1);
+        for (int i = 0; i < 150; i++) {
+            assertThat(get().statusCode()).isEqualTo(200);
+        }
+
+        subscriptions.changePlan(userId, "FREE");
+        await(() -> cache.peek(userId).version() == 2);
+
+        HttpResponse<String> response = get();
+        assertThat(response.statusCode()).isEqualTo(429);
+        assertThat(response.headers().firstValue("X-RateLimit-Limit")).hasValue("100");
+        assertThat(response.headers().firstValue("X-RateLimit-Remaining")).hasValue("0");
+        assertThat(response.headers().firstValue("Retry-After")).isPresent();
+        assertThat(response.body()).contains("on plan FREE");
+    }
+
+    @Test
     void lateOldEventDoesNotUndoANewerChange() throws Exception {
         subscriptions.changePlan(userId, "PRO");
         subscriptions.changePlan(userId, "FREE");

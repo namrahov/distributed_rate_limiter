@@ -191,10 +191,14 @@ public record RateLimitProperties(
         /**
          * The same policy with another limit: the one of the caller's plan. Name and Redis key stay the same, so a
          * plan change keeps what the caller has already used in the window (Q10).
+         *
+         * <p>The local fallback limit scales with it: local-limit is configured for {@code limit}, and a PRO user
+         * whose plan allows ten times as much should not drop to the FREE rate just because Redis is down.
          */
         public Policy withLimit(long newLimit) {
-            return new Policy(name, path, algorithm, newLimit, window, onRedisFailure, localLimit, leaseSize, shards,
-                    globalQuota, capacity, keyBy, planLimits);
+            Long scaledLocalLimit = localLimit == null ? null : Math.max(1, localLimit * newLimit / limit);
+            return new Policy(name, path, algorithm, newLimit, window, onRedisFailure, scaledLocalLimit, leaseSize,
+                    shards, globalQuota, capacity, keyBy, planLimits);
         }
 
         /** The limit each shard enforces; the whole limit when the policy is not sharded. */
