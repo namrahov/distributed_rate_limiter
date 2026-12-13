@@ -4,10 +4,36 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6382}
+      # The limit check runs on every request (budget: p95 < 5 ms). Without these, a dead Redis makes each request
+      # wait the Lettuce default (60 s) while holding a web thread.
+      timeout: 200ms
+      connect-timeout: 200ms
 
 server:
   # 8082, not 8080/8081: the twitter and url-shortener apps may run at the same time.
   port: ${SERVER_PORT:8082}
+
+# Checked in front of the backend endpoints by RateLimitFilter (the "API gateway" of this project).
+# Requests are counted per caller: the user id when the caller is authenticated, otherwise the client IP.
+# A policy's name is part of the Redis key, so renaming one starts its counters from zero.
+rate-limiter:
+  policies:
+    # Brute-force protection: an exact count of the last 60 s, so no burst at a window boundary.
+    - name: login
+      path: /api/login
+      algorithm: SLIDING_WINDOW_LOG
+      limit: 5
+      window: 60s
+    # Cheap O(1) counter per user and minute; up to 2x limit can pass around a minute boundary.
+    - name: search
+      path: /api/search
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
 
 management:
   endpoints:

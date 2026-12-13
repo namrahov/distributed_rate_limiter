@@ -1,0 +1,21 @@
+# Local infrastructure for the rate-limiter app: Redis holds the shared rate-limit state of all instances.
+# Usage: see docker/README.md
+name: rate-limiter
+
+services:
+  redis:
+    image: redis:7.4.2
+    container_name: rate-limiter-redis
+    # Host port 6382: twitter uses 6380 and url-shortener 6381, so all three can run at the same time.
+    ports:
+      - "6382:6379"
+    # No persistence: every key lives at most one window, so losing them on a restart only forgives some requests.
+    # noeviction instead of an LRU policy: evicting a counter would silently reset someone's limit. When memory is
+    # full, writes fail loudly instead (how the app reacts to a failing Redis is decided per endpoint later).
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
