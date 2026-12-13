@@ -1,5 +1,6 @@
 package az.ratelimiter.limiter;
 
+import az.ratelimiter.config.RateLimitProperties;
 import az.ratelimiter.config.RateLimitProperties.Policy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -28,25 +29,43 @@ public class RedisRateLimiter {
             (RedisScript) RedisScript.of(new ClassPathResource("scripts/sliding_window_log.lua"), List.class);
 
     private final StringRedisTemplate redis;
+    private final long deadlineMs;
 
-    public RedisRateLimiter(StringRedisTemplate redis) {
+    public RedisRateLimiter(StringRedisTemplate redis, RateLimitProperties properties) {
         this.redis = redis;
+        this.deadlineMs = properties.redisDeadline().toMillis();
     }
 
     /**
      * @param identity whose quota to use, e.g. {@code user:123} or {@code ip:10.0.0.7}
+     * @throws RedisClockSkewException if Redis ran the check after its deadline although the answer came in time
      */
     public RateLimitDecision tryAcquire(String identity, Policy policy) {
+        try {
+            return tryAcquire(identity, policy, System.currentTimeMillis() + deadlineMs);
+        } catch (RedisClockSkewException e) {
+            // We are still waiting, so the request must be decided. Usually the call itself was slow on our side:
+            // the first one opens the connection and loads the script, or the JVM paused. One retry with a fresh
+            // deadline settles it; only a clock that is really ahead makes the retry miss its deadline too.
+            return tryAcquire(identity, policy, System.currentTimeMillis() + deadlineMs);
+        }
+    }
+
+    RateLimitDecision tryAcquire(String identity, Policy policy, long deadline) {
         String key = key(identity, policy);
         String window = Long.toString(policy.window().toMillis());
         String limit = Long.toString(policy.limit());
+        String deadlineArg = Long.toString(deadline);
 
         List<Long> result = switch (policy.algorithm()) {
-            case FIXED_WINDOW -> redis.execute(FIXED_WINDOW, List.of(key), window, limit);
+            case FIXED_WINDOW -> redis.execute(FIXED_WINDOW, List.of(key), window, limit, deadlineArg);
             case SLIDING_WINDOW_LOG -> redis.execute(SLIDING_WINDOW_LOG, List.of(key), window, limit,
-                    UUID.randomUUID().toString());
+                    UUID.randomUUID().toString(), deadlineArg);
         };
 
+        if (result.get(0) == -1) {
+            throw new RedisClockSkewException(result.get(1), System.currentTimeMillis());
+        }
         boolean allowed = result.get(0) == 1;
         long count = result.get(1);
         long retryAfterMs = allowed ? 0 : result.get(2);

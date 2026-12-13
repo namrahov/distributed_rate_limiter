@@ -4,6 +4,7 @@ import az.ratelimiter.config.RateLimitProperties.Policy;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Runs against the Redis from docker/docker-compose.yml: {@code ./gradlew integrationTest}. */
 @SpringBootTest
@@ -22,6 +24,22 @@ class RedisRateLimiterIT {
 
     @Autowired
     RedisRateLimiter rateLimiter;
+
+    @Autowired
+    StringRedisTemplate redis;
+
+    @Test
+    void checkThatRunsAfterItsDeadlineCountsNothing() {
+        for (Algorithm algorithm : Algorithm.values()) {
+            Policy policy = policy(algorithm, 5, Duration.ofMinutes(1));
+            String identity = newIdentity();
+            long deadlineAlreadyPassed = System.currentTimeMillis() - 1_000;
+
+            assertThatThrownBy(() -> rateLimiter.tryAcquire(identity, policy, deadlineAlreadyPassed))
+                    .isInstanceOf(RedisClockSkewException.class);
+            assertThat(redis.hasKey(RedisRateLimiter.key(identity, policy))).isFalse();
+        }
+    }
 
     @Test
     void parallelRequestsNeverPassMoreThanTheLimit_fixedWindow() throws Exception {
@@ -59,7 +77,7 @@ class RedisRateLimiterIT {
         }
 
         // Same name, lower limit (a plan downgrade): the 8 requests already made still count.
-        Policy low = new Policy(high.name(), high.path(), high.algorithm(), 3, high.window());
+        Policy low = new Policy(high.name(), high.path(), high.algorithm(), 3, high.window(), null, null);
         RateLimitDecision decision = rateLimiter.tryAcquire(identity, low);
         assertThat(decision.allowed()).isFalse();
         assertThat(decision.count()).isEqualTo(8);
@@ -88,7 +106,8 @@ class RedisRateLimiterIT {
     }
 
     private static Policy policy(Algorithm algorithm, long limit, Duration window) {
-        return new Policy("it-" + UUID.randomUUID().toString().substring(0, 8), "/it", algorithm, limit, window);
+        return new Policy("it-" + UUID.randomUUID().toString().substring(0, 8), "/it", algorithm, limit, window,
+                null, null);
     }
 
     private static String newIdentity() {

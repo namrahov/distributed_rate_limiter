@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RequestMatchingTest {
 
     private final PolicyMatcher matcher = new PolicyMatcher(new RateLimitProperties(List.of(
-            new Policy("search", "/api/search", Algorithm.FIXED_WINDOW, 100, Duration.ofMinutes(1)))));
+            new Policy("search", "/api/search", Algorithm.FIXED_WINDOW, 100, Duration.ofMinutes(1), null, null)), null));
 
     private final ClientIdentityResolver resolver = new ClientIdentityResolver();
 

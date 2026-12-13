@@ -2,7 +2,8 @@ package az.ratelimiter.gateway;
 
 import az.ratelimiter.config.RateLimitProperties.Policy;
 import az.ratelimiter.limiter.RateLimitDecision;
-import az.ratelimiter.limiter.RedisRateLimiter;
+import az.ratelimiter.limiter.RateLimitService;
+import az.ratelimiter.limiter.RateLimiterUnavailableException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +26,8 @@ import java.util.Optional;
 
 /**
  * Plays the API gateway: every request passes here before any controller runs. A request over its limit is
- * answered with 429 right here and never reaches the backend.
+ * answered with 429 right here and never reaches the backend; while the limiter itself is unavailable, a
+ * FAIL_CLOSED endpoint answers 503.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
@@ -38,11 +40,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final PolicyMatcher policyMatcher;
     private final ClientIdentityResolver identityResolver;
-    private final RedisRateLimiter rateLimiter;
+    private final RateLimitService rateLimiter;
     private final JsonMapper jsonMapper;
 
     public RateLimitFilter(PolicyMatcher policyMatcher, ClientIdentityResolver identityResolver,
-                           RedisRateLimiter rateLimiter, JsonMapper jsonMapper) {
+                           RateLimitService rateLimiter, JsonMapper jsonMapper) {
         this.policyMatcher = policyMatcher;
         this.identityResolver = identityResolver;
         this.rateLimiter = rateLimiter;
@@ -59,29 +61,38 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String identity = identityResolver.resolve(request);
-        RateLimitDecision decision = rateLimiter.tryAcquire(identity, policy.get());
+        RateLimitDecision decision;
+        try {
+            decision = rateLimiter.tryAcquire(identity, policy.get());
+        } catch (RateLimiterUnavailableException e) {
+            log.debug("Refused {} on policy {}: {}", identity, policy.get().name(), e.getMessage());
+            writeProblem(request, response, HttpStatus.SERVICE_UNAVAILABLE, e.retryAfterSeconds(),
+                    "Rate limiting is temporarily unavailable for this endpoint. Retry after "
+                            + e.retryAfterSeconds() + " s.");
+            return;
+        }
 
         response.setHeader(LIMIT_HEADER, Long.toString(decision.limit()));
         response.setHeader(REMAINING_HEADER, Long.toString(decision.remaining()));
         if (decision.allowed()) {
             chain.doFilter(request, response);
         } else {
-            reject(request, response, policy.get(), identity, decision);
+            log.debug("Rejected {} on policy {} ({} {} per {}): count={}, retry in {} ms", identity,
+                    policy.get().name(), policy.get().algorithm(), decision.limit(), policy.get().window(),
+                    decision.count(), decision.retryAfterMs());
+            writeProblem(request, response, HttpStatus.TOO_MANY_REQUESTS, decision.retryAfterSeconds(),
+                    "Rate limit of " + decision.limit() + " requests per " + policy.get().window().toSeconds()
+                            + " s exceeded. Retry after " + decision.retryAfterSeconds() + " s.");
         }
     }
 
-    private void reject(HttpServletRequest request, HttpServletResponse response, Policy policy, String identity,
-                        RateLimitDecision decision) throws IOException {
-        log.debug("Rejected {} on policy {} ({} {} per {}): count={}, retry in {} ms", identity, policy.name(),
-                policy.algorithm(), policy.limit(), policy.window(), decision.count(), decision.retryAfterMs());
-
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
-                "Rate limit of " + policy.limit() + " requests per " + policy.window().toSeconds()
-                        + " s exceeded. Retry after " + decision.retryAfterSeconds() + " s.");
+    private void writeProblem(HttpServletRequest request, HttpServletResponse response, HttpStatus status,
+                              long retryAfterSeconds, String detail) throws IOException {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
         problem.setInstance(URI.create(request.getRequestURI()));
 
-        response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(decision.retryAfterSeconds()));
+        response.setStatus(status.value());
+        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         jsonMapper.writeValue(response.getOutputStream(), problem);
     }

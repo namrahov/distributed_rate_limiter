@@ -8,10 +8,11 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6382}
-      # The limit check runs on every request (budget: p95 < 5 ms). Without these, a dead Redis makes each request
-      # wait the Lettuce default (60 s) while holding a web thread.
-      timeout: 200ms
-      connect-timeout: 200ms
+      # The limit check runs on every request (budget: p95 < 5 ms) and Redis answers in well under a millisecond.
+      # Without these, a dead Redis makes each request wait the Lettuce default (60 s) while holding a web thread.
+      # After a few such failures the circuit breaker stops calling Redis altogether (RateLimitService).
+      timeout: 100ms
+      connect-timeout: 100ms
 
 server:
   # 8082, not 8080/8081: the twitter and url-shortener apps may run at the same time.
@@ -20,20 +21,40 @@ server:
 # Checked in front of the backend endpoints by RateLimitFilter (the "API gateway" of this project).
 # Requests are counted per caller: the user id when the caller is authenticated, otherwise the client IP.
 # A policy's name is part of the Redis key, so renaming one starts its counters from zero.
+# on-redis-failure: what happens while Redis cannot answer (see RedisFailurePolicy). FAIL_CLOSED when not set.
 rate-limiter:
+  # A timed-out call is not cancelled: it waits in the connection and runs once Redis responds again, counting a
+  # request the app has long answered without it (with 503 or a local limit). Scripts that start later than this
+  # after they were sent change nothing. Redis timeout (100 ms) + 100 ms for clock drift between app and Redis.
+  redis-deadline: 200ms
   policies:
     # Brute-force protection: an exact count of the last 60 s, so no burst at a window boundary.
+    # Without Redis there is no global count, and a per-instance one would give an attacker N x 5 guesses: closed.
     - name: login
       path: /api/login
       algorithm: SLIDING_WINDOW_LOG
       limit: 5
       window: 60s
+      on-redis-failure: FAIL_CLOSED
+    # Strict local fallback: payments keep working, but each instance allows only a fraction of the global limit.
+    # Duplicate charges and fraud are handled by idempotency keys and fraud checks, not by the rate limiter.
+    - name: payment
+      path: /api/payment
+      algorithm: SLIDING_WINDOW_LOG
+      limit: 10
+      window: 60s
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 2
     # Cheap O(1) counter per user and minute; up to 2x limit can pass around a minute boundary.
+    # Availability first: without Redis each instance allows the full limit (in effect fail-open), which still
+    # stops a single caller from flooding one instance.
     - name: search
       path: /api/search
       algorithm: FIXED_WINDOW
       limit: 100
       window: 60s
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 100
 
 management:
   endpoints:
