@@ -54,14 +54,17 @@ rate-limiter:
       window: 60s
       on-redis-failure: LOCAL_LIMIT
       local-limit: 2
-    # Cheap O(1) counter per user and minute; up to 2x limit can pass around a minute boundary.
+    # Search is bursty: a user types, gets results, refines quickly, then reads. Token bucket: 100 per minute on
+    # average (one token every 600 ms), and up to 20 at once after a pause. Not a strict rolling limit: up to
+    # 20 + 100 can pass within one minute.
     # Availability first: without Redis each instance allows the full limit (in effect fail-open), which still
     # stops a single caller from flooding one instance.
     - name: search
       path: /api/search
-      algorithm: FIXED_WINDOW
+      algorithm: TOKEN_BUCKET
       limit: 100
       window: 60s
+      capacity: 20
       on-redis-failure: LOCAL_LIMIT
       local-limit: 100
     # Partner API, called with X-Api-Key. One partner can send tens of thousands of requests per second, all on one
@@ -86,6 +89,30 @@ rate-limiter:
       shards: 4
       on-redis-failure: LOCAL_LIMIT
       local-limit: 100
+    # Payment provider: accepts at most 1000 calls per second from us, all users together (key-by: GLOBAL, one key).
+    # Someone else's hard limit, so an approximation that can overshoot is not good enough. The same call behind two
+    # limiters, to compare (GET /api/provider/stats shows the most calls in any one second):
+    # - sliding log: exact for every rolling second, whatever second boundaries the provider uses;
+    # - sliding counter: assumes the previous second's calls were spread evenly; when they came at its end, far more
+    #   than the limit pass within one rolling second.
+    # 950, not 1000: calls reach the provider a little later than we count them, and not all with the same delay.
+    # Without Redis: a per-instance share (3 instances x 300 stays under the limit).
+    - name: provider-log
+      path: /api/provider/charge/log
+      algorithm: SLIDING_WINDOW_LOG
+      limit: 950
+      window: 1s
+      key-by: GLOBAL
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 300
+    - name: provider-counter
+      path: /api/provider/charge/counter
+      algorithm: SLIDING_WINDOW_COUNTER
+      limit: 950
+      window: 1s
+      key-by: GLOBAL
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 300
     # One quota of 100/min per user across all regions, enforced three ways for comparison (see GlobalQuotaMode).
     # The region shares are STATIC's quota and every mode's fallback while the coordinator is unreachable.
     # If the region's own Redis is down, the usual on-redis-failure applies (local-limit: the smallest share).

@@ -3,6 +3,7 @@ package az.ratelimiter.gateway;
 import az.ratelimiter.config.RateLimitProperties;
 import az.ratelimiter.config.RateLimitProperties.Policy;
 import az.ratelimiter.limiter.Algorithm;
+import az.ratelimiter.limiter.KeyBy;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -54,6 +55,19 @@ class RequestMatchingTest {
         fromAnotherMachine.setRemoteAddr("10.0.0.8");
         fromAnotherMachine.addHeader(ClientIdentityResolver.API_KEY_HEADER, apiKey);
         assertThat(resolver.resolve(fromAnotherMachine)).isEqualTo(identity);
+    }
+
+    @Test
+    void globalPolicyCountsEveryCallerInOneKey() {
+        Policy provider = new Policy("provider-log", "/api/provider/charge/log", Algorithm.SLIDING_WINDOW_LOG, 950,
+                Duration.ofSeconds(1), null, null, null, null, null, null, KeyBy.GLOBAL);
+        MockHttpServletRequest alice = get("/api/provider/charge/log");
+        alice.addHeader(ClientIdentityResolver.USER_ID_HEADER, "1");
+        MockHttpServletRequest bob = get("/api/provider/charge/log");
+        bob.addHeader(ClientIdentityResolver.USER_ID_HEADER, "2");
+
+        assertThat(resolver.resolve(alice, provider)).isEqualTo("global");
+        assertThat(resolver.resolve(bob, provider)).isEqualTo("global");
     }
 
     @Test

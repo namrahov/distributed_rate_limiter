@@ -9,6 +9,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -17,6 +18,7 @@ import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 /** Runs against the Redis from docker/docker-compose.yml: {@code ./gradlew integrationTest}. */
 @SpringBootTest
@@ -118,6 +120,60 @@ class RedisRateLimiterIT {
         assertThat(decision.allowed()).isFalse();
         assertThat(decision.count()).isEqualTo(8);
         assertThat(decision.remaining()).isZero();
+    }
+
+    @Test
+    void parallelRequestsNeverPassMoreThanTheLimit_slidingWindowCounter() throws Exception {
+        // A day-long window and no previous window: the estimate is the exact count.
+        assertExactlyLimitPassUnderContention(policy(Algorithm.SLIDING_WINDOW_COUNTER, 10, Duration.ofDays(1)));
+    }
+
+    @Test
+    void parallelRequestsNeverPassMoreThanTheCapacity_tokenBucket() throws Exception {
+        // 10 tokens per day: practically no refill during the test, so exactly the capacity passes.
+        assertExactlyLimitPassUnderContention(policy(Algorithm.TOKEN_BUCKET, 10, Duration.ofDays(1)));
+    }
+
+    @Test
+    void tokenBucketAllowsABurstThenRefillsAtItsRate() throws Exception {
+        // 60 per minute = one token per second, bursts of up to 5.
+        Policy policy = new Policy("it-bucket-" + UUID.randomUUID().toString().substring(0, 8), "/it",
+                Algorithm.TOKEN_BUCKET, 60, Duration.ofMinutes(1), null, null, null, null, null, 5L, null);
+        String identity = newIdentity();
+
+        for (int i = 0; i < 5; i++) {
+            assertThat(rateLimiter.tryAcquire(identity, policy).allowed()).isTrue();
+        }
+        RateLimitDecision empty = rateLimiter.tryAcquire(identity, policy);
+        assertThat(empty.allowed()).isFalse();
+        assertThat(empty.retryAfterMs()).isBetween(1L, 1000L);
+
+        Thread.sleep(empty.retryAfterMs() + 50);
+        assertThat(rateLimiter.tryAcquire(identity, policy).allowed()).isTrue();
+        assertThat(rateLimiter.tryAcquire(identity, policy).allowed()).isFalse();
+    }
+
+    @Test
+    void slidingCounterLetsMoreThanTheLimitThroughWhenThePreviousWindowWasFullAtItsEnd() {
+        // Day-long windows; the previous one used all 100 requests. If they came in its last moments, all 100 are
+        // still inside the rolling day now, so a strict limiter would allow nothing. The counter assumes they were
+        // spread evenly and lets through as many as the part of the previous day that has slid out.
+        long day = Duration.ofDays(1).toMillis();
+        Policy policy = policy(Algorithm.SLIDING_WINDOW_COUNTER, 100, Duration.ofDays(1));
+        String identity = newIdentity();
+        long now = System.currentTimeMillis();
+        long windowStart = now - now % day;
+        redis.opsForHash().putAll(RedisRateLimiter.key(identity, policy),
+                Map.of("start", Long.toString(windowStart - day), "curr", "100", "prev", "0"));
+
+        long allowed = 0;
+        for (int i = 0; i < 200; i++) {
+            if (rateLimiter.tryAcquire(identity, policy).allowed()) {
+                allowed++;
+            }
+        }
+        double elapsed = (double) (now - windowStart) / day;
+        assertThat(allowed).isPositive().isCloseTo(Math.round(100 * elapsed), within(1L));
     }
 
     private void assertExactlyLimitPassUnderContention(Policy policy) throws Exception {

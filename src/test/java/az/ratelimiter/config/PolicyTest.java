@@ -4,6 +4,7 @@ import az.ratelimiter.config.RateLimitProperties.GlobalQuota;
 import az.ratelimiter.config.RateLimitProperties.Policy;
 import az.ratelimiter.limiter.Algorithm;
 import az.ratelimiter.limiter.GlobalQuotaMode;
+import az.ratelimiter.limiter.KeyBy;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -58,6 +59,20 @@ class PolicyTest {
     private static Policy globalPolicy(GlobalQuota globalQuota) {
         return new Policy("global", "/api/global/**", Algorithm.FIXED_WINDOW, 100, Duration.ofMinutes(1), null, null,
                 null, null, globalQuota);
+    }
+
+    @Test
+    void tokenBucketCapacityDefaultsToTheLimitAndBelongsOnlyToTokenBuckets() {
+        assertThat(bucket(Algorithm.TOKEN_BUCKET, null).capacity()).isEqualTo(100);
+        assertThat(bucket(Algorithm.TOKEN_BUCKET, 20L).capacity()).isEqualTo(20);
+        assertThatThrownBy(() -> bucket(Algorithm.FIXED_WINDOW, 20L))
+                .hasMessageContaining("only for algorithm TOKEN_BUCKET");
+        assertThat(bucket(Algorithm.TOKEN_BUCKET, null).keyBy()).isEqualTo(KeyBy.CALLER);
+    }
+
+    private static Policy bucket(Algorithm algorithm, Long capacity) {
+        return new Policy("search", "/api/search", algorithm, 100, Duration.ofMinutes(1), null, null, null, null,
+                null, capacity, null);
     }
 
     private static Policy policy(Algorithm algorithm, long limit, Integer leaseSize, Integer shards) {

@@ -52,19 +52,23 @@ public class RedisRateLimiter {
         long limit = policy.shardLimit();
 
         return switch (policy.algorithm()) {
-            case FIXED_WINDOW -> {
-                List<Long> result = Scripts.fixedWindow(redis, key, policy.window(), limit, 1, deadline);
-                boolean allowed = result.get(0) == 1;
-                yield new RateLimitDecision(allowed, limit, result.get(1), allowed ? 0 : result.get(2));
-            }
-            case SLIDING_WINDOW_LOG -> {
-                List<Long> result = Scripts.checkDeadline(redis.execute(Scripts.SLIDING_WINDOW_LOG, List.of(key),
-                        Long.toString(policy.window().toMillis()), Long.toString(limit),
-                        UUID.randomUUID().toString(), Long.toString(deadline)));
-                boolean allowed = result.get(0) == 1;
-                yield new RateLimitDecision(allowed, limit, result.get(1), allowed ? 0 : result.get(2));
-            }
+            case FIXED_WINDOW -> decision(limit, Scripts.fixedWindow(redis, key, policy.window(), limit, 1, deadline));
+            case SLIDING_WINDOW_LOG -> decision(limit, Scripts.checkDeadline(redis.execute(
+                    Scripts.SLIDING_WINDOW_LOG, List.of(key), Long.toString(policy.window().toMillis()),
+                    Long.toString(limit), UUID.randomUUID().toString(), Long.toString(deadline))));
+            case SLIDING_WINDOW_COUNTER -> decision(limit, Scripts.checkDeadline(redis.execute(
+                    Scripts.SLIDING_WINDOW_COUNTER, List.of(key), Long.toString(policy.window().toMillis()),
+                    Long.toString(limit), Long.toString(deadline))));
+            case TOKEN_BUCKET -> decision(policy.capacity(), Scripts.checkDeadline(redis.execute(
+                    Scripts.TOKEN_BUCKET, List.of(key), Long.toString(policy.capacity()), Long.toString(limit),
+                    Long.toString(policy.window().toMillis()), Long.toString(deadline))));
         };
+    }
+
+    /** {allowed (1/0), count, ms to wait}: the shape every single-request script answers in. */
+    private static RateLimitDecision decision(long limit, List<Long> result) {
+        boolean allowed = result.get(0) == 1;
+        return new RateLimitDecision(allowed, limit, result.get(1), allowed ? 0 : result.get(2));
     }
 
     LeaseGrant acquireLease(String identity, Policy policy, long deadline) {

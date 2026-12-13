@@ -1,5 +1,7 @@
 package az.ratelimiter.gateway;
 
+import az.ratelimiter.config.RateLimitProperties.Policy;
+import az.ratelimiter.limiter.KeyBy;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Component;
 
@@ -40,6 +42,13 @@ public class ClientIdentityResolver {
 
     private static final Pattern USER_ID = Pattern.compile("[1-9][0-9]{0,18}");
     private static final Pattern API_KEY = Pattern.compile("[A-Za-z0-9_-]{16,128}");
+
+    /**
+     * {@code global} for a policy that counts all callers together ({@link KeyBy#GLOBAL}), otherwise the caller.
+     */
+    public String resolve(HttpServletRequest request, Policy policy) {
+        return policy.keyBy() == KeyBy.GLOBAL ? "global" : resolve(request);
+    }
 
     public String resolve(HttpServletRequest request) {
         String userId = request.getHeader(USER_ID_HEADER);

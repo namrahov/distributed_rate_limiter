@@ -60,7 +60,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        String identity = identityResolver.resolve(request);
+        String identity = identityResolver.resolve(request, policy.get());
         RateLimitDecision decision;
         try {
             decision = rateLimiter.tryAcquire(identity, policy.get());

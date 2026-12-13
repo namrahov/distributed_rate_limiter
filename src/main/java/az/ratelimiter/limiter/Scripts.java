@@ -13,6 +13,8 @@ final class Scripts {
 
     static final RedisScript<List<Long>> FIXED_WINDOW = load("fixed_window.lua");
     static final RedisScript<List<Long>> SLIDING_WINDOW_LOG = load("sliding_window_log.lua");
+    static final RedisScript<List<Long>> SLIDING_WINDOW_COUNTER = load("sliding_window_counter.lua");
+    static final RedisScript<List<Long>> TOKEN_BUCKET = load("token_bucket.lua");
     static final RedisScript<List<Long>> REGIONAL_TAKE = load("regional_take.lua");
     static final RedisScript<List<Long>> REGIONAL_REFILL = load("regional_refill.lua");
 

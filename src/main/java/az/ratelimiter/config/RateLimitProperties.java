@@ -2,6 +2,7 @@ package az.ratelimiter.config;
 
 import az.ratelimiter.limiter.Algorithm;
 import az.ratelimiter.limiter.GlobalQuotaMode;
+import az.ratelimiter.limiter.KeyBy;
 import az.ratelimiter.limiter.RedisFailurePolicy;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -82,6 +83,8 @@ public record RateLimitProperties(
      * @param shards         hot-key protection by key sharding: the counter is split into this many keys, each with
      *                       {@code limit / shards}; a request uses a random one. Not set = 1 (no sharding)
      * @param globalQuota    the limit is one quota across all regions; not set = each region enforces it on its own
+     * @param capacity       TOKEN_BUCKET: how many requests a rested caller may send at once; not set = the limit
+     * @param keyBy          whose requests are counted together; not set = each caller on its own
      */
     public record Policy(
             @NotBlank @Pattern(regexp = "[a-z0-9-]+") String name,
@@ -93,12 +96,23 @@ public record RateLimitProperties(
             @Min(1) Long localLimit,
             @Min(1) Integer leaseSize,
             @Min(1) Integer shards,
-            @Valid GlobalQuota globalQuota) {
+            @Valid GlobalQuota globalQuota,
+            @Min(1) Long capacity,
+            KeyBy keyBy) {
 
         @ConstructorBinding
         public Policy {
             if (window != null && window.toMillis() < 1) {
                 throw invalid(name, "window must be at least 1 ms");
+            }
+            if (keyBy == null) {
+                keyBy = KeyBy.CALLER;
+            }
+            if (capacity != null && algorithm != Algorithm.TOKEN_BUCKET) {
+                throw invalid(name, "capacity is only for algorithm TOKEN_BUCKET");
+            }
+            if (capacity == null && algorithm == Algorithm.TOKEN_BUCKET) {
+                capacity = limit;
             }
             if (onRedisFailure == null) {
                 onRedisFailure = RedisFailurePolicy.FAIL_CLOSED;
@@ -122,6 +136,9 @@ public record RateLimitProperties(
                 if (limit % shards != 0) {
                     throw invalid(name, "limit must be divisible by shards, so no share is silently lost");
                 }
+                if (algorithm == Algorithm.TOKEN_BUCKET) {
+                    throw invalid(name, "shards cannot split a token bucket's refill rate and burst");
+                }
                 if (leaseSize != null) {
                     throw invalid(name, "use either lease-size or shards, not both");
                 }
@@ -143,6 +160,14 @@ public record RateLimitProperties(
         public Policy(String name, String path, Algorithm algorithm, long limit, Duration window,
                       RedisFailurePolicy onRedisFailure, Long localLimit, Integer leaseSize, Integer shards) {
             this(name, path, algorithm, limit, window, onRedisFailure, localLimit, leaseSize, shards, null);
+        }
+
+        /** Without token-bucket capacity or key-by. */
+        public Policy(String name, String path, Algorithm algorithm, long limit, Duration window,
+                      RedisFailurePolicy onRedisFailure, Long localLimit, Integer leaseSize, Integer shards,
+                      GlobalQuota globalQuota) {
+            this(name, path, algorithm, limit, window, onRedisFailure, localLimit, leaseSize, shards, globalQuota,
+                    null, null);
         }
 
         /** The limit each shard enforces; the whole limit when the policy is not sharded. */
