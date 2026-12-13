@@ -23,7 +23,7 @@ class RateLimitServiceTest {
 
     private final FakeRedisLimiter redis = new FakeRedisLimiter();
     private final CircuitBreaker breaker = new RedisCircuitBreakerConfig().rateLimitRedisCircuitBreaker();
-    private final RateLimitService service = new RateLimitService(redis, new TokenLeases(), new LocalRateLimiter(), breaker);
+    private final RateLimitService service = new RateLimitService(redis, new TokenLeases(), null, new LocalRateLimiter(), breaker);
 
     @Test
     void usesRedisWhileItAnswers() {

@@ -21,14 +21,16 @@ public class RateLimitService {
 
     private final RedisRateLimiter redisLimiter;
     private final TokenLeases leases;
+    private final GlobalQuotas globalQuotas;
     private final LocalRateLimiter localLimiter;
     private final CircuitBreaker breaker;
     private final Duration openStateDuration;
 
-    public RateLimitService(RedisRateLimiter redisLimiter, TokenLeases leases, LocalRateLimiter localLimiter,
-                            CircuitBreaker breaker) {
+    public RateLimitService(RedisRateLimiter redisLimiter, TokenLeases leases, GlobalQuotas globalQuotas,
+                            LocalRateLimiter localLimiter, CircuitBreaker breaker) {
         this.redisLimiter = redisLimiter;
         this.leases = leases;
+        this.globalQuotas = globalQuotas;
         this.localLimiter = localLimiter;
         this.breaker = breaker;
         // A FAIL_CLOSED caller is told to come back when the breaker next lets a call through to Redis.
@@ -41,6 +43,11 @@ public class RateLimitService {
      */
     public RateLimitDecision tryAcquire(String identity, Policy policy) {
         try {
+            if (policy.globalQuota() != null) {
+                // Regional calls inside go through the breaker one by one: the cross-region call must not count as
+                // a slow regional one.
+                return globalQuotas.tryAcquire(identity, policy);
+            }
             if (policy.leaseSize() != null) {
                 // While Redis is down, tokens already leased are still spent; the fallback starts when they run out.
                 return leases.tryAcquire(identity, policy,
