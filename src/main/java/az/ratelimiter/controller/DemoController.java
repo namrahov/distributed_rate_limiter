@@ -45,6 +45,11 @@ public class DemoController {
         return Map.of("status", "queued");
     }
 
+    @GetMapping("/data")
+    public Map<String, Object> data() {
+        return Map.of("items", List.of());
+    }
+
     @GetMapping("/search")
     public Map<String, Object> search(@RequestParam(defaultValue = "") String q) {
         return Map.of("query", q, "results", List.of());

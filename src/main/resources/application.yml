@@ -23,6 +23,29 @@ spring:
           max-idle: 32
           min-idle: 0
           max-wait: 100ms
+  # Subscription plans (Q9). The local database has no password (docker/docker-compose.yml); elsewhere set
+  # DB_PASSWORD in the environment, never in this file.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/rate_limiter}
+    username: ${DB_USERNAME:rate_limiter}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yml
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9095}
+    producer:
+      # Wait for all in-sync replicas; idempotence stops broker-side duplicates on producer retries.
+      acks: all
+      properties:
+        enable.idempotence: true
+        # send() blocks up to this long when the broker is unreachable (default 60 s).
+        max.block.ms: 5000
+    consumer:
+      # Each gateway listens in a consumer group of its own (rate-limiter.plans.consumer-group) and only needs the
+      # changes made after it started: plans it has not cached yet are read from the database on first use.
+      auto-offset-reset: latest
 
 server:
   # 8082, not 8080/8081: the twitter and url-shortener apps may run at the same time.
@@ -46,6 +69,16 @@ rate-limiter:
     # Slow even when healthy (a cross-region round trip); after 300 ms the region uses its static share.
     timeout: 300ms
     deadline: 500ms
+  # Subscription plans (Q9): a policy with plan-limits gives each authenticated user the limit of their plan.
+  plans:
+    # Users without a row in user_plan, and everyone while the database cannot be read: the smallest plan.
+    default-plan: FREE
+    # Safety net behind the events: a gateway that missed one reads the plan from the database again after this.
+    cache-ttl: 5m
+    topic: plan-changed
+    # One consumer group per gateway (a new random one per start), so every gateway receives every event. With a
+    # shared group, Kafka would hand each event to only one of them.
+    consumer-group: ${PLAN_CONSUMER_GROUP:gateway-${random.uuid}}
   policies:
     # Brute-force protection: an exact count of the last 60 s, so no burst at a window boundary.
     # Without Redis there is no global count, and a per-instance one would give an attacker N x 5 guesses: closed.
@@ -97,6 +130,19 @@ rate-limiter:
       limit: 100
       window: 60s
       shards: 4
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 100
+    # Data API with subscription plans (Q9): FREE users get 100 per minute, PRO users 1000. The plan comes from the
+    # gateway's plan cache, kept current by plan-change events. Anonymous callers get `limit`. The Redis key holds no
+    # plan, so a plan change keeps what the user has already used in this minute.
+    - name: data
+      path: /api/data
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
+      plan-limits:
+        FREE: 100
+        PRO: 1000
       on-redis-failure: LOCAL_LIMIT
       local-limit: 100
     # Payment provider: accepts at most 1000 calls per second from us, all users together (key-by: GLOBAL, one key).
@@ -159,6 +205,11 @@ rate-limiter:
         batch-size: 10
       on-redis-failure: LOCAL_LIMIT
       local-limit: 30
+
+logging:
+  level:
+    # The Kafka clients log every connection, rebalance and config dump at INFO.
+    org.apache.kafka: WARN
 
 management:
   endpoints:

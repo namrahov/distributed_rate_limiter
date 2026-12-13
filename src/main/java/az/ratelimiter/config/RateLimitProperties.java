@@ -85,6 +85,8 @@ public record RateLimitProperties(
      * @param globalQuota    the limit is one quota across all regions; not set = each region enforces it on its own
      * @param capacity       TOKEN_BUCKET: how many requests a rested caller may send at once; not set = the limit
      * @param keyBy          whose requests are counted together; not set = each caller on its own
+     * @param planLimits     limit per subscription plan for authenticated users, e.g. {FREE: 100, PRO: 1000}; others
+     *                       (anonymous callers, unknown plans) get {@code limit}
      */
     public record Policy(
             @NotBlank @Pattern(regexp = "[a-z0-9-]+") String name,
@@ -98,7 +100,8 @@ public record RateLimitProperties(
             @Min(1) Integer shards,
             @Valid GlobalQuota globalQuota,
             @Min(1) Long capacity,
-            KeyBy keyBy) {
+            KeyBy keyBy,
+            Map<String, @Min(1) Long> planLimits) {
 
         @ConstructorBinding
         public Policy {
@@ -143,6 +146,13 @@ public record RateLimitProperties(
                     throw invalid(name, "use either lease-size or shards, not both");
                 }
             }
+            if (planLimits != null) {
+                planLimits = Map.copyOf(planLimits);
+                if (leaseSize != null || shards > 1 || globalQuota != null || keyBy == KeyBy.GLOBAL) {
+                    throw invalid(name, "plan-limits cannot be combined with lease-size, shards, global-quota or "
+                            + "key-by GLOBAL");
+                }
+            }
             if (globalQuota != null) {
                 if (algorithm != Algorithm.FIXED_WINDOW) {
                     throw invalid(name, "global-quota needs algorithm FIXED_WINDOW (quota is moved as token counts)");
@@ -167,7 +177,24 @@ public record RateLimitProperties(
                       RedisFailurePolicy onRedisFailure, Long localLimit, Integer leaseSize, Integer shards,
                       GlobalQuota globalQuota) {
             this(name, path, algorithm, limit, window, onRedisFailure, localLimit, leaseSize, shards, globalQuota,
-                    null, null);
+                    null, null, null);
+        }
+
+        /** Without plan limits. */
+        public Policy(String name, String path, Algorithm algorithm, long limit, Duration window,
+                      RedisFailurePolicy onRedisFailure, Long localLimit, Integer leaseSize, Integer shards,
+                      GlobalQuota globalQuota, Long capacity, KeyBy keyBy) {
+            this(name, path, algorithm, limit, window, onRedisFailure, localLimit, leaseSize, shards, globalQuota,
+                    capacity, keyBy, null);
+        }
+
+        /**
+         * The same policy with another limit: the one of the caller's plan. Name and Redis key stay the same, so a
+         * plan change keeps what the caller has already used in the window (Q10).
+         */
+        public Policy withLimit(long newLimit) {
+            return new Policy(name, path, algorithm, newLimit, window, onRedisFailure, localLimit, leaseSize, shards,
+                    globalQuota, capacity, keyBy, planLimits);
         }
 
         /** The limit each shard enforces; the whole limit when the policy is not sharded. */
