@@ -7,6 +7,8 @@
 | `redis-asia` | `redis:7.4.2` | `6384` | Region **asia** |
 | `redis-global` | `redis:7.4.2` | `6385` | Global quota coordinator (direct, for inspection and tests) |
 | `toxiproxy` | `ghcr.io/shopify/toxiproxy:2.12.0` | `6386`, API `8474` | The app's way to the coordinator: adds latency or cuts it off |
+| `postgres` | `postgres:17-alpine` | `127.0.0.1:5434` | Subscription plans and the outbox (database/user `rate_limiter`, no password: local only) |
+| `kafka` | `apache/kafka:3.9.1` | `9095` | Plan-change events to every gateway |
 
 The app defaults match region us (`REDIS_PORT=6382`, `REGION=us`, `COORDINATOR_PORT=6386`).
 
@@ -88,4 +90,22 @@ docker exec rate-limiter-redis redis-cli ZRANGE rate_limit:user:1:login:sliding_
 
 ```bash
 docker exec rate-limiter-redis-global redis-cli --scan --pattern 'rate_limit:*:global'
+```
+
+## Subscription plans
+
+```bash
+curl -X PUT localhost:8082/admin/users/42/plan -H 'Content-Type: application/json' -d '{"plan":"PRO"}'
+```
+
+```bash
+curl localhost:8083/admin/users/42/plan
+```
+
+```bash
+docker exec rate-limiter-postgres psql -U rate_limiter -c 'SELECT * FROM user_plan ORDER BY updated_at DESC LIMIT 5'
+```
+
+```bash
+docker exec rate-limiter-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9095 --topic plan-changed --from-beginning
 ```

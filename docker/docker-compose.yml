@@ -58,3 +58,51 @@ services:
     depends_on:
       - redis-global
     restart: unless-stopped
+
+  # Subscription plans (Q9): the authoritative plan per user, and the outbox of plan-change events.
+  postgres:
+    image: postgres:17-alpine
+    container_name: rate-limiter-postgres
+    environment:
+      POSTGRES_DB: rate_limiter
+      POSTGRES_USER: rate_limiter
+      # Local development only: no password exists, so none can end up in the repository. The port is bound to
+      # 127.0.0.1, so nothing outside this machine can connect.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rate_limiter", "-d", "rate_limiter"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Plan-change events from the outbox to every gateway. Host port 9095: twitter uses 9092, url-shortener 9094.
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: rate-limiter-kafka
+    ports:
+      - "9095:9095"
+    environment:
+      # Single node in KRaft mode: the same process is broker and controller, no ZooKeeper.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9095,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9095
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  kafka-data:
