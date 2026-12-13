@@ -1,6 +1,8 @@
 package az.ratelimiter.controller;
 
+import az.ratelimiter.config.RateLimitProperties;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -16,6 +18,12 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api")
 public class DemoController {
+
+    private final String region;
+
+    public DemoController(RateLimitProperties properties) {
+        this.region = properties.region();
+    }
 
     @PostMapping("/login")
     public Map<String, String> login() {
@@ -40,5 +48,11 @@ public class DemoController {
     @GetMapping("/search")
     public Map<String, Object> search(@RequestParam(defaultValue = "") String q) {
         return Map.of("query", q, "results", List.of());
+    }
+
+    /** Same endpoint three times, each under a different global-quota mode; answers which region served it. */
+    @GetMapping("/global/{mode}")
+    public Map<String, String> global(@PathVariable String mode) {
+        return Map.of("mode", mode, "region", region);
     }
 }

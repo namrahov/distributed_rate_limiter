@@ -1,0 +1,8 @@
+[
+  {
+    "name": "coordinator",
+    "listen": "0.0.0.0:6386",
+    "upstream": "redis-global:6379",
+    "enabled": true
+  }
+]

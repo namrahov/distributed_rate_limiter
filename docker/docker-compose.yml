@@ -1,21 +1,60 @@
 # Local infrastructure for the rate-limiter app: Redis holds the shared rate-limit state of all instances.
 # Usage: see docker/README.md
+#
+# Multi-region simulation (Q5): each region has its own Redis next to its gateways (us, eu, asia), and one global
+# coordinator Redis sits "far away": the app reaches it through Toxiproxy, which can add cross-region latency.
 name: rate-limiter
 
+x-redis: &redis
+  image: redis:7.4.2
+  # No persistence: every key lives at most one window, so losing them on a restart only forgives some requests.
+  # noeviction instead of an LRU policy: evicting a counter would silently reset someone's limit. When memory is
+  # full, writes fail loudly instead and the endpoint's on-redis-failure policy applies.
+  command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+  restart: unless-stopped
+
 services:
+  # Region us (the default). Host port 6382: twitter uses 6380 and url-shortener 6381.
   redis:
-    image: redis:7.4.2
+    <<: *redis
     container_name: rate-limiter-redis
-    # Host port 6382: twitter uses 6380 and url-shortener 6381, so all three can run at the same time.
     ports:
       - "6382:6379"
-    # No persistence: every key lives at most one window, so losing them on a restart only forgives some requests.
-    # noeviction instead of an LRU policy: evicting a counter would silently reset someone's limit. When memory is
-    # full, writes fail loudly instead (how the app reacts to a failing Redis is decided per endpoint later).
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+
+  redis-eu:
+    <<: *redis
+    container_name: rate-limiter-redis-eu
+    ports:
+      - "6383:6379"
+
+  redis-asia:
+    <<: *redis
+    container_name: rate-limiter-redis-asia
+    ports:
+      - "6384:6379"
+
+  # The global coordinator's state. 6385 is for looking inside; the app goes through Toxiproxy on 6386.
+  redis-global:
+    <<: *redis
+    container_name: rate-limiter-redis-global
+    ports:
+      - "6385:6379"
+
+  # TCP proxy in front of the coordinator: add latency (a cross-region round trip) or cut it off (outage).
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    container_name: rate-limiter-toxiproxy
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "8474:8474"
+      - "6386:6386"
+    depends_on:
+      - redis-global
     restart: unless-stopped

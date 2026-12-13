@@ -27,6 +27,15 @@ rate-limiter:
   # request the app has long answered without it (with 503 or a local limit). Scripts that start later than this
   # after they were sent change nothing. Redis timeout (100 ms) + 100 ms for clock drift between app and Redis.
   redis-deadline: 200ms
+  # Multi-region (Q5): spring.data.redis is this region's own Redis; the coordinator holds global quotas and is a
+  # cross-region round trip away (locally through Toxiproxy, see docker/README.md).
+  region: ${REGION:us}
+  coordinator:
+    host: ${COORDINATOR_HOST:localhost}
+    port: ${COORDINATOR_PORT:6386}
+    # Slow even when healthy (a cross-region round trip); after 300 ms the region uses its static share.
+    timeout: 300ms
+    deadline: 500ms
   policies:
     # Brute-force protection: an exact count of the last 60 s, so no burst at a window boundary.
     # Without Redis there is no global count, and a per-instance one would give an attacker N x 5 guesses: closed.
@@ -77,6 +86,42 @@ rate-limiter:
       shards: 4
       on-redis-failure: LOCAL_LIMIT
       local-limit: 100
+    # One quota of 100/min per user across all regions, enforced three ways for comparison (see GlobalQuotaMode).
+    # The region shares are STATIC's quota and every mode's fallback while the coordinator is unreachable.
+    # If the region's own Redis is down, the usual on-redis-failure applies (local-limit: the smallest share).
+    - name: global-exact
+      path: /api/global/exact
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
+      global-quota:
+        mode: GLOBAL
+        region-shares: &shares {us: 40, eu: 30, asia: 30}
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 30
+    - name: global-static
+      path: /api/global/static
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
+      global-quota:
+        mode: STATIC
+        region-shares: *shares
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 30
+    - name: global-dynamic
+      path: /api/global/dynamic
+      algorithm: FIXED_WINDOW
+      limit: 100
+      window: 60s
+      global-quota:
+        mode: DYNAMIC
+        region-shares: *shares
+        # One cross-region call per 10 requests. Bigger: fewer calls, but more quota stranded in a region that
+        # stops using it before the window ends.
+        batch-size: 10
+      on-redis-failure: LOCAL_LIMIT
+      local-limit: 30
 
 management:
   endpoints:

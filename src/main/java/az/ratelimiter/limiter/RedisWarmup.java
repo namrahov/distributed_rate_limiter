@@ -1,5 +1,6 @@
 package az.ratelimiter.limiter;
 
+import az.ratelimiter.config.RateLimitProperties.GlobalQuota;
 import az.ratelimiter.config.RateLimitProperties.Policy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -31,10 +33,15 @@ public class RedisWarmup implements SmartInitializingSingleton {
 
     private final RedisRateLimiter redisLimiter;
     private final StringRedisTemplate redis;
+    private final GlobalQuotas globalQuotas;
+    private final GlobalCoordinator coordinator;
 
-    public RedisWarmup(RedisRateLimiter redisLimiter, StringRedisTemplate redis) {
+    public RedisWarmup(RedisRateLimiter redisLimiter, StringRedisTemplate redis, GlobalQuotas globalQuotas,
+                       GlobalCoordinator coordinator) {
         this.redisLimiter = redisLimiter;
         this.redis = redis;
+        this.globalQuotas = globalQuotas;
+        this.coordinator = coordinator;
     }
 
     @Override
@@ -49,6 +56,9 @@ public class RedisWarmup implements SmartInitializingSingleton {
                 redisLimiter.tryAcquire(identity, sliding);
                 redisLimiter.acquireLease(identity, fixed);
             }
+            globalQuotas.warmUp(identity, new Policy("warmup", "/", Algorithm.FIXED_WINDOW, 1_000_000,
+                    Duration.ofSeconds(1), null, null, null, null,
+                    new GlobalQuota(GlobalQuotaMode.DYNAMIC, Map.of("warmup", 100), 1)));
             log.info("Redis rate-limit path warmed up in {} ms",
                     Duration.ofNanos(System.nanoTime() - start).toMillis());
         } catch (DataAccessException e) {
@@ -61,6 +71,14 @@ public class RedisWarmup implements SmartInitializingSingleton {
             } catch (DataAccessException ignored) {
                 // The keys expire within a second anyway.
             }
+        }
+
+        // Separately: an unreachable coordinator must not keep the regional path cold, nor the other way round.
+        try {
+            coordinator.warmUp();
+        } catch (DataAccessException e) {
+            log.warn("Global coordinator warm-up failed, starting anyway (regions use their static share until it "
+                    + "answers): {}", e.getMessage());
         }
     }
 
