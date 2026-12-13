@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -57,14 +58,41 @@ class PlanCacheTest {
         assertThat(cache.peek(1)).isNull();
     }
 
+    @Test
+    void versionHintAheadOfTheCacheReadsTheDatabaseAtOnce() {
+        // The gateway has FREE v1; the upgrade to PRO v2 is committed but its event has not arrived yet.
+        cache.apply(new PlanChanged(1, "FREE", 1));
+        db.row = new PlanChanged(1, "PRO", 2);
+
+        assertThat(cache.planOf(1)).as("without a hint: the cached plan").isEqualTo("FREE");
+        assertThat(cache.planOf(1, 2L)).as("hint v2: read now").isEqualTo("PRO");
+        assertThat(db.reads.get()).isEqualTo(1);
+
+        assertThat(cache.planOf(1, 2L)).as("hint satisfied: no more reads").isEqualTo("PRO");
+        assertThat(db.reads.get()).isEqualTo(1);
+    }
+
+    @Test
+    void madeUpVersionHintCostsOneReadPerIntervalNotOnePerRequest() {
+        cache.apply(new PlanChanged(1, "FREE", 1));
+        db.row = new PlanChanged(1, "FREE", 1);
+
+        for (int i = 0; i < 100; i++) {
+            assertThat(cache.planOf(1, 999L)).isEqualTo("FREE");
+        }
+        assertThat(db.reads.get()).isEqualTo(1);
+        assertThat(cache.hintReads()).isEqualTo(1);
+    }
+
     private static final class FakeSubscriptions extends SubscriptionService {
         volatile PlanChanged row;
         volatile CountDownLatch holdReads;
         final CountDownLatch readStarted = new CountDownLatch(1);
+        final AtomicInteger reads = new AtomicInteger();
         volatile boolean failing;
 
         FakeSubscriptions() {
-            super(null, null, null);
+            super(null, null, null, null);
         }
 
         @Override
@@ -72,6 +100,7 @@ class PlanCacheTest {
             if (failing) {
                 throw new DataAccessResourceFailureException("database down");
             }
+            reads.incrementAndGet();
             readStarted.countDown();
             if (holdReads != null) {
                 try {

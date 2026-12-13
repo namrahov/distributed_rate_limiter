@@ -3,6 +3,8 @@ package az.ratelimiter.plan;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Optional;
@@ -21,11 +23,14 @@ public class SubscriptionService {
     private final JdbcClient jdbc;
     private final JsonMapper jsonMapper;
     private final PlanProperties properties;
+    private final OutboxPublisher outbox;
 
-    public SubscriptionService(JdbcClient jdbc, JsonMapper jsonMapper, PlanProperties properties) {
+    public SubscriptionService(JdbcClient jdbc, JsonMapper jsonMapper, PlanProperties properties,
+                               OutboxPublisher outbox) {
         this.jdbc = jdbc;
         this.jsonMapper = jsonMapper;
         this.properties = properties;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -45,8 +50,20 @@ public class SubscriptionService {
                 .param("topic", properties.topic())
                 // Keyed by user: all changes of one user go to one partition, in order.
                 .param("key", Long.toString(userId))
-                .param("payload", jsonMapper.writeValueAsString(event))
+                .param("payload", jsonMapper.writeValueAsString(
+                        new PlanChangedEvent(userId, plan, version, System.currentTimeMillis())))
                 .update();
+        if (properties.publishAfterCommit()) {
+            // The poller would pick the row up within 200 ms; gateways would limit by the old plan meanwhile. Send it
+            // as soon as it is committed instead. Only after commit: an event for a change that is then rolled back
+            // would announce a plan nobody has. If this send fails, the row is still there for the poller.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    outbox.publishSoon();
+                }
+            });
+        }
         return event;
     }
 
