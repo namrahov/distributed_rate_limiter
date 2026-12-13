@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LocalRateLimiterTest {
 
     private static final Policy PAYMENT = new Policy("payment", "/api/payment", Algorithm.SLIDING_WINDOW_LOG, 10,
-            Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, 2L);
+            Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, 2L, null, null);
 
     @Test
     void allowsTheLocalLimitPerCallerAndWindow() {
@@ -45,14 +45,14 @@ class LocalRateLimiterTest {
     @Test
     void localLimitIsRequiredForLocalFallback() {
         assertThatThrownBy(() -> new Policy("payment", "/api/payment", Algorithm.SLIDING_WINDOW_LOG, 10,
-                Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, null))
+                Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, null, null, null))
                 .hasMessageContaining("local-limit");
     }
 
     @Test
     void failureModeDefaultsToClosed() {
         Policy policy = new Policy("login", "/api/login", Algorithm.SLIDING_WINDOW_LOG, 5, Duration.ofMinutes(1),
-                null, null);
+                null, null, null, null);
         assertThat(policy.onRedisFailure()).isEqualTo(RedisFailurePolicy.FAIL_CLOSED);
     }
 

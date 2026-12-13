@@ -20,12 +20,15 @@ public class RateLimitService {
     private static final Logger log = LoggerFactory.getLogger(RateLimitService.class);
 
     private final RedisRateLimiter redisLimiter;
+    private final TokenLeases leases;
     private final LocalRateLimiter localLimiter;
     private final CircuitBreaker breaker;
     private final Duration openStateDuration;
 
-    public RateLimitService(RedisRateLimiter redisLimiter, LocalRateLimiter localLimiter, CircuitBreaker breaker) {
+    public RateLimitService(RedisRateLimiter redisLimiter, TokenLeases leases, LocalRateLimiter localLimiter,
+                            CircuitBreaker breaker) {
         this.redisLimiter = redisLimiter;
+        this.leases = leases;
         this.localLimiter = localLimiter;
         this.breaker = breaker;
         // A FAIL_CLOSED caller is told to come back when the breaker next lets a call through to Redis.
@@ -38,6 +41,11 @@ public class RateLimitService {
      */
     public RateLimitDecision tryAcquire(String identity, Policy policy) {
         try {
+            if (policy.leaseSize() != null) {
+                // While Redis is down, tokens already leased are still spent; the fallback starts when they run out.
+                return leases.tryAcquire(identity, policy,
+                        () -> breaker.executeSupplier(() -> redisLimiter.acquireLease(identity, policy)));
+            }
             return breaker.executeSupplier(() -> redisLimiter.tryAcquire(identity, policy));
         } catch (CallNotPermittedException | DataAccessException e) {
             return fallback(identity, policy, e);

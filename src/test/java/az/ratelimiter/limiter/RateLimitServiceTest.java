@@ -17,13 +17,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RateLimitServiceTest {
 
     private static final Policy LOGIN = new Policy("login", "/api/login", Algorithm.SLIDING_WINDOW_LOG, 5,
-            Duration.ofMinutes(1), RedisFailurePolicy.FAIL_CLOSED, null);
+            Duration.ofMinutes(1), RedisFailurePolicy.FAIL_CLOSED, null, null, null);
     private static final Policy PAYMENT = new Policy("payment", "/api/payment", Algorithm.SLIDING_WINDOW_LOG, 10,
-            Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, 2L);
+            Duration.ofMinutes(1), RedisFailurePolicy.LOCAL_LIMIT, 2L, null, null);
 
     private final FakeRedisLimiter redis = new FakeRedisLimiter();
     private final CircuitBreaker breaker = new RedisCircuitBreakerConfig().rateLimitRedisCircuitBreaker();
-    private final RateLimitService service = new RateLimitService(redis, new LocalRateLimiter(), breaker);
+    private final RateLimitService service = new RateLimitService(redis, new TokenLeases(), new LocalRateLimiter(), breaker);
 
     @Test
     void usesRedisWhileItAnswers() {

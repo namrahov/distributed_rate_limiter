@@ -42,6 +42,41 @@ class RedisRateLimiterIT {
     }
 
     @Test
+    void leasesNeverHandOutMoreThanTheLimit() {
+        Policy policy = new Policy("it-lease-" + UUID.randomUUID().toString().substring(0, 8), "/it",
+                Algorithm.FIXED_WINDOW, 50, Duration.ofDays(1), null, null, 20, null);
+        String identity = newIdentity();
+
+        assertThat(rateLimiter.acquireLease(identity, policy).granted()).isEqualTo(20);
+        assertThat(rateLimiter.acquireLease(identity, policy).granted()).isEqualTo(20);
+        LeaseGrant last = rateLimiter.acquireLease(identity, policy);
+        assertThat(last.granted()).isEqualTo(10);
+        assertThat(last.windowExhausted()).isTrue();
+        assertThat(rateLimiter.acquireLease(identity, policy).granted()).isZero();
+
+        assertThat(redis.opsForValue().get(RedisRateLimiter.key(identity, policy))).isEqualTo("50");
+        assertThat(redis.getExpire(RedisRateLimiter.key(identity, policy))).isPositive();
+    }
+
+    @Test
+    void shardsEachEnforceTheirShareOfTheLimit() {
+        Policy policy = new Policy("it-shard-" + UUID.randomUUID().toString().substring(0, 8), "/it",
+                Algorithm.FIXED_WINDOW, 20, Duration.ofDays(1), null, null, null, 4);
+        String identity = newIdentity();
+
+        long allowed = 0;
+        for (int i = 0; i < 200; i++) {
+            if (rateLimiter.tryAcquire(identity, policy).allowed()) {
+                allowed++;
+            }
+        }
+        assertThat(allowed).isEqualTo(20);
+        for (int shard = 0; shard < 4; shard++) {
+            assertThat(redis.opsForValue().get(RedisRateLimiter.key(identity, policy, shard))).isEqualTo("5");
+        }
+    }
+
+    @Test
     void parallelRequestsNeverPassMoreThanTheLimit_fixedWindow() throws Exception {
         // A day-long window: the test cannot straddle a window boundary.
         assertExactlyLimitPassUnderContention(policy(Algorithm.FIXED_WINDOW, 10, Duration.ofDays(1)));
@@ -77,7 +112,8 @@ class RedisRateLimiterIT {
         }
 
         // Same name, lower limit (a plan downgrade): the 8 requests already made still count.
-        Policy low = new Policy(high.name(), high.path(), high.algorithm(), 3, high.window(), null, null);
+        Policy low = new Policy(high.name(), high.path(), high.algorithm(), 3, high.window(), null, null,
+                null, null);
         RateLimitDecision decision = rateLimiter.tryAcquire(identity, low);
         assertThat(decision.allowed()).isFalse();
         assertThat(decision.count()).isEqualTo(8);
@@ -107,7 +143,7 @@ class RedisRateLimiterIT {
 
     private static Policy policy(Algorithm algorithm, long limit, Duration window) {
         return new Policy("it-" + UUID.randomUUID().toString().substring(0, 8), "/it", algorithm, limit, window,
-                null, null);
+                null, null, null, null);
     }
 
     private static String newIdentity() {
