@@ -89,9 +89,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             log.debug("Rejected {} on policy {} ({} {} per {}): count={}, retry in {} ms", identity,
                     policy.get().name(), policy.get().algorithm(), decision.limit(), policy.get().window(),
                     decision.count(), decision.retryAfterMs());
+            // The plan in the message: after a downgrade, a user who was fine a minute ago sees why not now.
+            String plan = applied.plan() == null ? "" : " on plan " + applied.plan();
             writeProblem(request, response, HttpStatus.TOO_MANY_REQUESTS, decision.retryAfterSeconds(),
                     "Rate limit of " + decision.limit() + " requests per " + policy.get().window().toSeconds()
-                            + " s exceeded. Retry after " + decision.retryAfterSeconds() + " s.");
+                            + " s" + plan + " exceeded. Retry after " + decision.retryAfterSeconds() + " s.");
         }
     }
 
