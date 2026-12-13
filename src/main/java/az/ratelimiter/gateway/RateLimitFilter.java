@@ -37,6 +37,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     static final String LIMIT_HEADER = "X-RateLimit-Limit";
     static final String REMAINING_HEADER = "X-RateLimit-Remaining";
     static final String PLAN_HEADER = "X-RateLimit-Plan";
+    static final String PLAN_VERSION_HEADER = "X-Plan-Version";
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
 
@@ -65,7 +66,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         String identity = identityResolver.resolve(request, matched.get());
-        PlanLimits.Applied applied = planLimits.apply(matched.get(), identity);
+        PlanLimits.Applied applied = planLimits.apply(matched.get(), identity, planVersionHint(request));
         Optional<Policy> policy = Optional.of(applied.policy());
         if (applied.plan() != null) {
             response.setHeader(PLAN_HEADER, applied.plan());
@@ -95,6 +96,18 @@ public class RateLimitFilter extends OncePerRequestFilter {
                     "Rate limit of " + decision.limit() + " requests per " + policy.get().window().toSeconds()
                             + " s" + plan + " exceeded. Retry after " + decision.retryAfterSeconds() + " s.");
         }
+    }
+
+    /**
+     * The plan version the client says exists (returned to it by the plan change). Ignored when malformed: it can
+     * only ever make the gateway read the database, never choose a plan.
+     */
+    private static Long planVersionHint(HttpServletRequest request) {
+        String value = request.getHeader(PLAN_VERSION_HEADER);
+        if (value == null || !value.matches("[1-9][0-9]{0,17}")) {
+            return null;
+        }
+        return Long.parseLong(value);
     }
 
     private void writeProblem(HttpServletRequest request, HttpServletResponse response, HttpStatus status,

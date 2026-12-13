@@ -1,5 +1,6 @@
 package az.ratelimiter.plan;
 
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -8,7 +9,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Moves committed outbox rows to Kafka. Runs on every instance; they share the work without blocking each other:
@@ -34,11 +38,35 @@ public class OutboxPublisher {
     private final JdbcClient jdbc;
     private final KafkaTemplate<String, String> kafka;
 
+    /** One thread for publishing right after a commit; never blocks the request that committed. */
+    private final ExecutorService immediate = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("outbox-immediate").factory());
+    private final AtomicBoolean immediateQueued = new AtomicBoolean();
+
     public OutboxPublisher(JdbcClient jdbc, KafkaTemplate<String, String> kafka) {
         this.jdbc = jdbc;
         this.kafka = kafka;
     }
 
+    /**
+     * Publishes as soon as possible, on another thread. Many commits in a burst share one run: a run started after
+     * a commit claims that commit's row, so while one is queued another adds nothing.
+     */
+    public void publishSoon() {
+        if (immediateQueued.compareAndSet(false, true)) {
+            immediate.execute(() -> {
+                immediateQueued.set(false);
+                publish();
+            });
+        }
+    }
+
+    @PreDestroy
+    void stop() {
+        immediate.shutdown();
+    }
+
+    /** The poller: picks up whatever the immediate path did not publish (it failed, or the instance died). */
     @Scheduled(fixedDelay = 200)
     public void publish() {
         List<Row> rows = claim();

@@ -48,7 +48,7 @@ class PlanLimitsTest {
         private final Map<Long, String> plans;
 
         Plans(Map<Long, String> plans) {
-            super(null, null, null);
+            super(null, null, null, null);
             this.plans = plans;
         }
 

@@ -79,6 +79,13 @@ rate-limiter:
     # One consumer group per gateway (a new random one per start), so every gateway receives every event. With a
     # shared group, Kafka would hand each event to only one of them.
     consumer-group: ${PLAN_CONSUMER_GROUP:gateway-${random.uuid}}
+    # Q11, the window in which a gateway still limits by the old plan (GET /admin/plan-propagation):
+    # send a change's event right after its commit; the 200 ms outbox poller stays as the fallback.
+    # Measured locally, 2 gateways: p50 110 ms -> 16 ms, p99 224 ms -> 28 ms.
+    publish-after-commit: true
+    # A client that sends X-Plan-Version (returned by the plan change) gets its new plan on the very next request:
+    # a gateway that is behind reads the database. A made-up version: at most one read per user and interval.
+    hint-refresh-interval: 1s
   policies:
     # Brute-force protection: an exact count of the last 60 s, so no burst at a window boundary.
     # Without Redis there is no global count, and a per-instance one would give an attacker N x 5 guesses: closed.

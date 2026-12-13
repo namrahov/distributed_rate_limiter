@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,6 +20,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The whole path against the PostgreSQL and Kafka from docker/docker-compose.yml: plan change in the database,
@@ -29,6 +31,9 @@ class PlanChangeIT {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    TransactionTemplate transactions;
 
     @Autowired
     SubscriptionService subscriptions;
@@ -94,6 +99,36 @@ class PlanChangeIT {
         assertThat(response.headers().firstValue("X-RateLimit-Remaining")).hasValue("0");
         assertThat(response.headers().firstValue("Retry-After")).isPresent();
         assertThat(response.body()).contains("on plan FREE");
+    }
+
+    @Test
+    void clientThatSendsTheNewVersionGetsTheNewPlanOnItsVeryNextRequest() throws Exception {
+        assertThat(get().headers().firstValue("X-RateLimit-Plan")).hasValue("FREE");
+
+        // No waiting for the event: the version from the plan change goes along with the next request.
+        PlanChanged change = subscriptions.changePlan(userId, "PRO");
+        HttpResponse<String> next = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port
+                        + "/api/data"))
+                .header("X-User-Id", Long.toString(userId))
+                .header("X-Plan-Version", Long.toString(change.version()))
+                .build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(next.headers().firstValue("X-RateLimit-Plan")).hasValue("PRO");
+        assertThat(next.headers().firstValue("X-RateLimit-Limit")).hasValue("1000");
+    }
+
+    @Test
+    void rolledBackChangeIsNeverAnnounced() throws Exception {
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+            subscriptions.changePlan(userId, "PRO");
+            throw new IllegalStateException("payment failed after the plan was written");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(subscriptions.currentPlan(userId)).isEmpty();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_key = :key")
+                .param("key", Long.toString(userId)).query(Long.class).single()).isZero();
+        Thread.sleep(1000);
+        assertThat(cache.peek(userId)).isNull();
     }
 
     @Test

@@ -24,10 +24,17 @@ public class PlanLimits {
      * @return the policy with the limit of the caller's plan, and the plan; the policy unchanged and no plan otherwise
      */
     public Applied apply(Policy policy, String identity) {
+        return apply(policy, identity, null);
+    }
+
+    /**
+     * @param planVersion the client's X-Plan-Version hint, if any (see {@link PlanCache#planOf(long, Long)})
+     */
+    public Applied apply(Policy policy, String identity, Long planVersion) {
         if (policy.planLimits() == null || !identity.startsWith(USER_PREFIX)) {
             return new Applied(policy, null);
         }
-        String plan = plans.planOf(Long.parseLong(identity.substring(USER_PREFIX.length())));
+        String plan = plans.planOf(Long.parseLong(identity.substring(USER_PREFIX.length())), planVersion);
         Long limit = policy.planLimits().get(plan);
         return limit == null ? new Applied(policy, plan) : new Applied(policy.withLimit(limit), plan);
     }

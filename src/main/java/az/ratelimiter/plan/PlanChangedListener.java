@@ -24,10 +24,12 @@ public class PlanChangedListener {
 
     private final PlanCache cache;
     private final JsonMapper jsonMapper;
+    private final PropagationStats propagation;
 
-    public PlanChangedListener(PlanCache cache, JsonMapper jsonMapper) {
+    public PlanChangedListener(PlanCache cache, JsonMapper jsonMapper, PropagationStats propagation) {
         this.cache = cache;
         this.jsonMapper = jsonMapper;
+        this.propagation = propagation;
     }
 
     @Bean
@@ -37,9 +39,13 @@ public class PlanChangedListener {
 
     @KafkaListener(topics = "${rate-limiter.plans.topic}", groupId = "${rate-limiter.plans.consumer-group}")
     public void onPlanChanged(String payload) {
-        PlanChanged event = jsonMapper.readValue(payload, PlanChanged.class);
+        PlanChangedEvent message = jsonMapper.readValue(payload, PlanChangedEvent.class);
+        PlanChanged event = message.change();
         PlanChanged now = cache.apply(event);
         if (now == event) {
+            if (message.changedAtMillis() > 0) {
+                propagation.record(System.currentTimeMillis() - message.changedAtMillis());
+            }
             log.info("Plan of user {} is now {} (version {})", event.userId(), event.plan(), event.version());
         } else {
             log.info("Ignored plan event {} v{} for user {}: already at v{}", event.plan(), event.version(),
