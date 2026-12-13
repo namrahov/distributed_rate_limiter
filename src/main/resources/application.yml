@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: rate-limiter
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  # 8082, not 8080/8081: the twitter and url-shortener apps may run at the same time.
+  port: ${SERVER_PORT:8082}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
