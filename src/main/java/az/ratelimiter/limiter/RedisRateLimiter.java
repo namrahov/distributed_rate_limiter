@@ -6,7 +6,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -21,10 +20,12 @@ public class RedisRateLimiter {
 
     private final StringRedisTemplate redis;
     private final long deadlineMs;
+    private final RequestIds requestIds;
 
-    public RedisRateLimiter(StringRedisTemplate redis, RateLimitProperties properties) {
+    public RedisRateLimiter(StringRedisTemplate redis, RateLimitProperties properties, RequestIds requestIds) {
         this.redis = redis;
         this.deadlineMs = properties.redisDeadline().toMillis();
+        this.requestIds = requestIds;
     }
 
     /**
@@ -55,7 +56,7 @@ public class RedisRateLimiter {
             case FIXED_WINDOW -> decision(limit, Scripts.fixedWindow(redis, key, policy.window(), limit, 1, deadline));
             case SLIDING_WINDOW_LOG -> decision(limit, Scripts.checkDeadline(redis.execute(
                     Scripts.SLIDING_WINDOW_LOG, List.of(key), Long.toString(policy.window().toMillis()),
-                    Long.toString(limit), UUID.randomUUID().toString(), Long.toString(deadline))));
+                    Long.toString(limit), requestIds.next(), Long.toString(deadline))));
             case SLIDING_WINDOW_COUNTER -> decision(limit, Scripts.checkDeadline(redis.execute(
                     Scripts.SLIDING_WINDOW_COUNTER, List.of(key), Long.toString(policy.window().toMillis()),
                     Long.toString(limit), Long.toString(deadline))));

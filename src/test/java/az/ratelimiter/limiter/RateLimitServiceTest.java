@@ -71,7 +71,7 @@ class RateLimitServiceTest {
         volatile boolean down;
 
         FakeRedisLimiter() {
-            super(null, new RateLimitProperties(List.of(), null));
+            super(null, new RateLimitProperties(List.of(), null), new RequestIds());
         }
 
         @Override

@@ -194,6 +194,7 @@ class RedisRateLimiterIT {
         long windowStart = now - now % day;
         redis.opsForHash().putAll(RedisRateLimiter.key(identity, policy),
                 Map.of("start", Long.toString(windowStart - day), "curr", "100", "prev", "0"));
+        redis.expire(RedisRateLimiter.key(identity, policy), Duration.ofDays(2));
 
         long allowed = 0;
         for (int i = 0; i < 200; i++) {
