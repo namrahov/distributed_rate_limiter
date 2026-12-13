@@ -106,6 +106,35 @@ class RedisRateLimiterIT {
     }
 
     @Test
+    void slidingLogNeedsAUniqueMemberPerRequest() {
+        // The log is a sorted set: a member is stored once. With a member that is not unique per request, e.g. the
+        // arrival time in ms (two requests in the same ms collide) or, as here, a constant, requests overwrite each
+        // other's entry instead of adding one: the count stays at 1 and the limit never bites.
+        String key = "rate_limit:" + newIdentity() + ":it-member:sliding_log";
+        long allowed = 0;
+        for (int i = 0; i < 10; i++) {
+            List<Long> result = redis.execute(Scripts.SLIDING_WINDOW_LOG, List.of(key), "60000", "3", "same-member",
+                    Long.toString(System.currentTimeMillis() + 1_000));
+            if (result.get(0) == 1) {
+                allowed++;
+            }
+        }
+        assertThat(allowed).isEqualTo(10);
+        assertThat(redis.opsForZSet().zCard(key)).isEqualTo(1);
+
+        // The real limiter adds a UUID per request: 3 of 10 pass.
+        Policy policy = policy(Algorithm.SLIDING_WINDOW_LOG, 3, Duration.ofMinutes(1));
+        String identity = newIdentity();
+        long allowedWithUuid = 0;
+        for (int i = 0; i < 10; i++) {
+            if (rateLimiter.tryAcquire(identity, policy).allowed()) {
+                allowedWithUuid++;
+            }
+        }
+        assertThat(allowedWithUuid).isEqualTo(3);
+    }
+
+    @Test
     void lowerLimitWaitsUntilEnoughRequestsLeaveTheWindow() {
         String identity = newIdentity();
         Policy high = policy(Algorithm.SLIDING_WINDOW_LOG, 10, Duration.ofMinutes(1));

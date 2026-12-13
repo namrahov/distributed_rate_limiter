@@ -13,6 +13,16 @@ spring:
       # After a few such failures the circuit breaker stops calling Redis altogether (RateLimitService).
       timeout: 100ms
       connect-timeout: 100ms
+      lettuce:
+        # Scripts share one multiplexed connection. A WATCH/MULTI/EXEC transaction cannot: WATCH belongs to the
+        # connection, so it needs one of its own (only the /demo/atomicity WATCH variant uses them). Without a pool,
+        # each transaction would open and close a TCP connection.
+        pool:
+          enabled: true
+          max-active: 32
+          max-idle: 32
+          min-idle: 0
+          max-wait: 100ms
 
 server:
   # 8082, not 8080/8081: the twitter and url-shortener apps may run at the same time.
