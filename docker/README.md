@@ -24,6 +24,18 @@ docker exec rate-limiter-redis redis-cli ping
 docker compose -f docker/docker-compose.yml down
 ```
 
+## Simulate a Redis outage
+
+`pause` freezes Redis without closing connections, so calls time out (the hardest case). `stop` refuses them.
+
+```bash
+docker pause rate-limiter-redis
+```
+
+```bash
+docker unpause rate-limiter-redis
+```
+
 ## Useful commands
 
 ```bash

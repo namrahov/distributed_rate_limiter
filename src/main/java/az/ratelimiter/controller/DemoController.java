@@ -22,6 +22,11 @@ public class DemoController {
         return Map.of("status", "logged-in");
     }
 
+    @PostMapping("/payment")
+    public Map<String, String> payment() {
+        return Map.of("status", "accepted");
+    }
+
     @GetMapping("/search")
     public Map<String, Object> search(@RequestParam(defaultValue = "") String q) {
         return Map.of("query", q, "results", List.of());
