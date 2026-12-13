@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Write a commit message for the current changes, following this repo's "RL-#: <summary>" convention, and print it for copy-pasting into IntelliJ's Commit Message field. Use when the user runs /commit or asks for a commit message. Never creates the commit itself.
+description: Write a commit message for the current changes, following this repo's "RATELIMITER-#: <summary>" convention, and print it for copy-pasting into IntelliJ's Commit Message field. Use when the user runs /commit or asks for a commit message. Never creates the commit itself.
 allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git show:*)
 ---
 
@@ -20,7 +20,7 @@ Generate a commit message for the `rate-limiter` project. **Output only — the 
 |---|---|
 | _(empty)_ | Describe everything currently changed. |
 | `az` | Write the message in Azerbaijani instead of English. |
-| `RL-12` | Use this ticket key instead of the one from the branch name. |
+| `RATELIMITER-12` | Use this ticket key instead of the one from the branch name. |
 | `staged` | Describe only the staged changes. |
 | any other text | Treat it as a hint about what the change is about. |
 
@@ -45,14 +45,14 @@ Scope:
 
 ## 2. Ticket key
 
-1. From `$ARGUMENTS` if it contains a `RL-\d+` token (case-insensitive).
-2. Otherwise from the branch name, case-insensitive: `feature/rl-1` → `RL-1`. Always uppercase it.
+1. From `$ARGUMENTS` if it contains a `RATELIMITER-\d+` token (case-insensitive).
+2. Otherwise from the branch name, case-insensitive: `feature/ratelimiter-1` → `RATELIMITER-1`. Always uppercase it.
 3. If neither yields a key, produce the message without a prefix and mention that below the block.
 
 ## 3. Message format
 
 ```
-RL-1: Limit requests per user with an atomic Redis sliding-window log
+RATELIMITER-1: Limit requests atomically with Redis Lua scripts
 
 - Answer 429 with Retry-After when a user exceeds the limit
 - Check, add and expire in one Lua script, so two instances cannot both pass at count = limit - 1
@@ -74,7 +74,7 @@ Keep these to one short line each, placed **before** the code block, and never l
 - Changes touching `src/main/resources/application*.yml`, `.env` or any config with a literal password/secret — the project rule is that passwords must not be in source files; remind the user to use an environment variable placeholder instead.
 - Files that normally should not be committed: `build/`, `.gradle/`, `.idea/`, `*.iml`, `logs/`, `*.log`, `.env`.
 - Two clearly unrelated changes in the working tree → suggest splitting them and offer a second message for the other part.
-- Current branch is `master` → note that the commit probably belongs on a `feature/rl-#` branch.
+- Current branch is `master` → note that the commit probably belongs on a `feature/ratelimiter-#` branch.
 
 ## 5. Output shape
 
@@ -82,7 +82,7 @@ Short note lines (only if there is something to flag), then:
 
 ````
 ```
-RL-1: <summary>
+RATELIMITER-1: <summary>
 
 - <point>
 - <point>

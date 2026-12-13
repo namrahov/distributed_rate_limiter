@@ -1,0 +1,97 @@
+package az.ratelimiter.limiter;
+
+import az.ratelimiter.config.RateLimitProperties.Policy;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/** Runs against the Redis from docker/docker-compose.yml: {@code ./gradlew integrationTest}. */
+@SpringBootTest
+class RedisRateLimiterIT {
+
+    @Autowired
+    RedisRateLimiter rateLimiter;
+
+    @Test
+    void parallelRequestsNeverPassMoreThanTheLimit_fixedWindow() throws Exception {
+        // A day-long window: the test cannot straddle a window boundary.
+        assertExactlyLimitPassUnderContention(policy(Algorithm.FIXED_WINDOW, 10, Duration.ofDays(1)));
+    }
+
+    @Test
+    void parallelRequestsNeverPassMoreThanTheLimit_slidingWindowLog() throws Exception {
+        assertExactlyLimitPassUnderContention(policy(Algorithm.SLIDING_WINDOW_LOG, 10, Duration.ofMinutes(1)));
+    }
+
+    @Test
+    void slidingLogAllowsAgainOnceTheOldestRequestLeavesTheWindow() throws Exception {
+        Policy policy = policy(Algorithm.SLIDING_WINDOW_LOG, 3, Duration.ofMillis(500));
+        String identity = newIdentity();
+
+        for (int i = 0; i < 3; i++) {
+            assertThat(rateLimiter.tryAcquire(identity, policy).allowed()).isTrue();
+        }
+        RateLimitDecision rejected = rateLimiter.tryAcquire(identity, policy);
+        assertThat(rejected.allowed()).isFalse();
+        assertThat(rejected.retryAfterMs()).isBetween(1L, 500L);
+
+        Thread.sleep(rejected.retryAfterMs() + 20);
+        assertThat(rateLimiter.tryAcquire(identity, policy).allowed()).isTrue();
+    }
+
+    @Test
+    void lowerLimitWaitsUntilEnoughRequestsLeaveTheWindow() {
+        String identity = newIdentity();
+        Policy high = policy(Algorithm.SLIDING_WINDOW_LOG, 10, Duration.ofMinutes(1));
+        for (int i = 0; i < 8; i++) {
+            rateLimiter.tryAcquire(identity, high);
+        }
+
+        // Same name, lower limit (a plan downgrade): the 8 requests already made still count.
+        Policy low = new Policy(high.name(), high.path(), high.algorithm(), 3, high.window());
+        RateLimitDecision decision = rateLimiter.tryAcquire(identity, low);
+        assertThat(decision.allowed()).isFalse();
+        assertThat(decision.count()).isEqualTo(8);
+        assertThat(decision.remaining()).isZero();
+    }
+
+    private void assertExactlyLimitPassUnderContention(Policy policy) throws Exception {
+        String identity = newIdentity();
+        int requests = 50;
+        List<Callable<RateLimitDecision>> calls = new ArrayList<>();
+        for (int i = 0; i < requests; i++) {
+            calls.add(() -> rateLimiter.tryAcquire(identity, policy));
+        }
+
+        long allowed;
+        try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+            List<RateLimitDecision> decisions = new ArrayList<>();
+            for (Future<RateLimitDecision> future : pool.invokeAll(calls)) {
+                decisions.add(future.get());
+            }
+            allowed = decisions.stream().filter(RateLimitDecision::allowed).count();
+            assertThat(decisions).filteredOn(d -> !d.allowed())
+                    .allSatisfy(d -> assertThat(d.retryAfterMs()).isPositive());
+        }
+        assertThat(allowed).isEqualTo(policy.limit());
+    }
+
+    private static Policy policy(Algorithm algorithm, long limit, Duration window) {
+        return new Policy("it-" + UUID.randomUUID().toString().substring(0, 8), "/it", algorithm, limit, window);
+    }
+
+    private static String newIdentity() {
+        return "user:" + Math.abs(UUID.randomUUID().getMostSignificantBits());
+    }
+}
