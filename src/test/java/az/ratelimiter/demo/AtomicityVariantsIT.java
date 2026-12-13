@@ -36,7 +36,7 @@ class AtomicityVariantsIT {
     @Test
     void naiveCheckThenIncrementLetsBothThroughAt99() throws Exception {
         String run = newRun();
-        redis.opsForValue().set(AtomicityVariants.key("naive", run), "99");
+        redis.opsForValue().set(AtomicityVariants.key("naive", run), "99", AtomicityVariants.WINDOW);
 
         assertThat(twoGatewaysAt99((gateway, r) -> gateway.naive(r), run)).isEqualTo(2);
         assertThat(redis.opsForValue().get(AtomicityVariants.key("naive", run))).isEqualTo("101");
@@ -53,7 +53,7 @@ class AtomicityVariantsIT {
     @Test
     void synchronizedDoesNotHelpAcrossGateways() throws Exception {
         String run = newRun();
-        redis.opsForValue().set(AtomicityVariants.key("synchronized", run), "99");
+        redis.opsForValue().set(AtomicityVariants.key("synchronized", run), "99", AtomicityVariants.WINDOW);
 
         assertThat(twoGatewaysAt99((gateway, r) -> gateway.synchronizedNaive(r), run)).isEqualTo(2);
         assertThat(redis.opsForValue().get(AtomicityVariants.key("synchronized", run))).isEqualTo("101");
@@ -62,7 +62,7 @@ class AtomicityVariantsIT {
     @Test
     void watchLetsOneThroughAndMakesTheOtherRetry() throws Exception {
         String run = newRun();
-        redis.opsForValue().set(AtomicityVariants.key("watch", run), "99");
+        redis.opsForValue().set(AtomicityVariants.key("watch", run), "99", AtomicityVariants.WINDOW);
 
         AtomicityVariants[] gateways = gateways();
         assertThat(atTheSameTime(gateways, (gateway, r) -> gateway.watch(r), run)).isEqualTo(1);
