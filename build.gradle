@@ -24,6 +24,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     implementation 'org.springframework.boot:spring-boot-starter-data-redis'
+    implementation 'org.apache.commons:commons-pool2'
     implementation 'com.github.ben-manes.caffeine:caffeine'
     implementation 'io.github.resilience4j:resilience4j-circuitbreaker:2.3.0'
 
